@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root { --bg:#07070d; --glass:rgba(255,255,255,.06); --line:rgba(255,255,255,.12); --txt:#f2f2f7; --mut:#9a9ab0; --a:#7c5cff; --b:#00d4ff; }
+  * { box-sizing:border-box; margin:0; }
+  body { min-height:100vh; background:var(--bg); color:var(--txt); font-family:'Segoe UI',system-ui,sans-serif; overflow-x:hidden; display:flex; justify-content:center; padding:24px 16px 60px; }
+  .orb { position:fixed; border-radius:50%; filter:blur(90px); opacity:.5; z-index:0; animation:float 14s ease-in-out infinite; }
+  .o1 { width:380px; height:380px; background:var(--a); top:-100px; left:-80px; }
+  .o2 { width:320px; height:320px; background:var(--b); bottom:-90px; right:-60px; animation-delay:-6s; }
+  @keyframes float { 0%,100%{transform:translate(0,0) scale(1)} 50%{transform:translate(50px,40px) scale(1.15)} }
+  main { position:relative; z-index:1; width:100%; max-width:560px; animation:rise .9s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes rise { from{opacity:0; transform:translateY(30px)} to{opacity:1; transform:none} }
+  h1 { font-size:2rem; letter-spacing:-.5px; margin:8px 0 4px; background:linear-gradient(90deg,var(--a),var(--b)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .sub { color:var(--mut); margin-bottom:22px; font-size:.95rem; }
+  .card { background:var(--glass); border:1px solid var(--line); border-radius:22px; padding:22px; backdrop-filter:blur(18px); margin-bottom:18px; }
+  .drop { border:2px dashed var(--line); border-radius:18px; padding:42px 16px; text-align:center; cursor:pointer; transition:.3s; }
+  .drop:hover, .drop.over { border-color:var(--b); background:rgba(0,212,255,.07); transform:scale(1.015); }
+  .drop .ic { font-size:2.6rem; display:block; margin-bottom:8px; animation:bob 3s ease-in-out infinite; }
+  @keyframes bob { 50%{transform:translateY(-8px)} }
+  .drop small { color:var(--mut); }
+  .row { display:flex; gap:10px; align-items:center; margin-top:14px; color:var(--mut); font-size:.9rem; }
+  select { background:#14141f; color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .hide { display:none !important; }
+  .prog { text-align:center; }
+  .ring { width:150px; height:150px; margin:6px auto 10px; position:relative; }
+  .ring svg { transform:rotate(-90deg); }
+  .ring circle { fill:none; stroke-width:10; stroke-linecap:round; }
+  .ring .bg { stroke:var(--line); }
+  .ring .fg { stroke:url(#g); stroke-dasharray:408; stroke-dashoffset:408; transition:stroke-dashoffset .3s; }
+  .pct { position:absolute; inset:0; display:grid; place-items:center; font-size:1.9rem; font-weight:700; }
+  .name { font-weight:600; word-break:break-all; }
+  .meta { color:var(--mut); font-size:.85rem; margin-top:4px; }
+  .done { text-align:center; animation:pop .6s cubic-bezier(.2,1.4,.4,1) both; }
+  @keyframes pop { from{opacity:0; transform:scale(.8)} to{opacity:1; transform:none} }
+  .link { background:#0e0e18; border:1px solid var(--line); border-radius:12px; padding:12px; margin:14px 0; font-size:.85rem; word-break:break-all; color:var(--b); }
+  button { border:0; border-radius:12px; padding:11px 20px; font-weight:600; cursor:pointer; color:#fff; background:linear-gradient(135deg,var(--a),var(--b)); transition:.2s; }
+  button:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(124,92,255,.4); }
+  button.ghost { background:var(--glass); border:1px solid var(--line); }
+  h2 { font-size:1rem; margin-bottom:12px; }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid var(--line); animation:rise .5s both; }
+  .item:last-child { border:0; }
+  .item .name { font-size:.9rem; font-weight:500; }
+  .acts { display:flex; gap:6px; flex-shrink:0; }
+  .acts button { padding:6px 10px; font-size:.78rem; }
+  .err { color:#ff6b81; margin-top:10px; font-size:.9rem; text-align:center; }
+  canvas { position:fixed; inset:0; pointer-events:none; z-index:5; }
+</style>
+</head>
+<body>
+<div class="orb o1"></div><div class="orb o2"></div>
+<canvas id="fx"></canvas>
+<main>
+  <h1>FileDrop</h1>
+  <p class="sub">Send big files in a tap. Private, fast, no size drama.</p>
+
+  <section class="card" id="uploadCard">
+    <div id="drop" class="drop">
+      <span class="ic">☁️</span>
+      <b>Drop a file here or tap to choose</b><br>
+      <small>Videos, RAW photos, zips - any size your Drive can hold</small>
+      <input type="file" id="file" class="hide">
+    </div>
+    <div class="row">Link expires after
+      <select id="days">
+        <option value="1">1 day</option><option value="7" selected>7 days</option>
+        <option value="30">30 days</option><option value="0">Never</option>
+      </select>
+    </div>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section class="card prog hide" id="progCard">
+    <div class="ring">
+      <svg width="150" height="150" viewBox="0 0 150 150">
+        <defs><linearGradient id="g"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#00d4ff"/></linearGradient></defs>
+        <circle class="bg" cx="75" cy="75" r="65"/><circle class="fg" id="fg" cx="75" cy="75" r="65"/>
+      </svg>
+      <div class="pct" id="pct">0%</div>
+    </div>
+    <div class="name" id="pname"></div>
+    <div class="meta" id="pmeta"></div>
+  </section>
+
+  <section class="card done hide" id="doneCard">
+    <div style="font-size:2.4rem">✨</div>
+    <h2 style="margin-top:6px">Ready to share</h2>
+    <div class="link" id="linkBox"></div>
+    <button id="copyBtn">Copy link</button>
+    <button class="ghost" id="againBtn">Upload another</button>
+  </section>
+
+  <section class="card">
+    <h2>Recent files</h2>
+    <div id="list"><div class="meta">Loading...</div></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const run = (fn, ...a) => new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](...a));
+const fmt = b => { const u=['B','KB','MB','GB','TB']; let i=0; while(b>=1024&&i<4){b/=1024;i++;} return b.toFixed(i?1:0)+' '+u[i]; };
+const CHUNK = 8 * 1024 * 1024; // multiple of 256 KB, required by Drive
+
+// ---- UI wiring
+const drop = $('drop'), input = $('file');
+drop.onclick = () => input.click();
+input.onchange = () => input.files[0] && start(input.files[0]);
+['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', ev => ev.dataTransfer.files[0] && start(ev.dataTransfer.files[0]));
+$('againBtn').onclick = () => { $('doneCard').classList.add('hide'); $('uploadCard').classList.remove('hide'); input.value=''; };
+$('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText($('linkBox').textContent); $('copyBtn').textContent='Copied ✓'; } catch(e){ $('copyBtn').textContent='Select & copy'; } setTimeout(()=>$('copyBtn').textContent='Copy link',1800); };
+
+function setProgress(p, text) {
+  $('fg').style.strokeDashoffset = 408 - 408 * p;
+  $('pct').textContent = Math.round(p * 100) + '%';
+  if (text) $('pmeta').textContent = text;
+}
+
+// ---- Upload (browser -> Drive, resumable + chunked, with retries)
+function putChunk(session, file, s, e, onBytes) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', session);
+    x.setRequestHeader('Content-Range', `bytes ${s}-${e-1}/${file.size}`);
+    x.upload.onprogress = ev => onBytes(ev.loaded);
+    x.onload = () => (x.status === 308 || x.status === 200 || x.status === 201) ? ok(x) : no(new Error('Upload error ' + x.status));
+    x.onerror = () => no(new Error('Network error'));
+    x.send(file.slice(s, e));
+  });
+}
+
+async function start(file) {
+  $('err').textContent = '';
+  if (!file.size) { $('err').textContent = 'That file is empty.'; return; }
+  $('uploadCard').classList.add('hide'); $('progCard').classList.remove('hide');
+  $('pname').textContent = file.name; setProgress(0, 'Preparing...');
+  try {
+    const ctx = await run('getUploadContext');
+    const init = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + ctx.token, 'Content-Type': 'application/json; charset=UTF-8',
+                 'X-Upload-Content-Type': file.type || 'application/octet-stream', 'X-Upload-Content-Length': String(file.size) },
+      body: JSON.stringify({ name: file.name, parents: [ctx.folderId] })
+    });
+    if (!init.ok) throw new Error('Could not start upload (' + init.status + ')');
+    const session = init.headers.get('Location');
+    if (!session) throw new Error('No upload session returned');
+
+    let sent = 0, t0 = Date.now(), res;
+    while (sent < file.size) {
+      const end = Math.min(sent + CHUNK, file.size);
+      for (let tr = 0; ; tr++) {
+        try {
+          res = await putChunk(session, file, sent, end, loaded => {
+            const total = sent + loaded, sp = total / ((Date.now() - t0) / 1000);
+            setProgress(total / file.size, `${fmt(total)} of ${fmt(file.size)} • ${fmt(sp)}/s`);
+          });
+          break;
+        } catch (e) { if (tr >= 3) throw e; await new Promise(r => setTimeout(r, 1500 * (tr + 1))); }
+      }
+      sent = end;
+    }
+    const id = JSON.parse(res.responseText).id;
+    setProgress(1, 'Creating link...');
+    const info = await run('makeShareLink', id, parseInt($('days').value, 10));
+    $('linkBox').textContent = info.url;
+    $('progCard').classList.add('hide'); $('doneCard').classList.remove('hide');
+    confetti(); loadList();
+  } catch (e) {
+    $('progCard').classList.add('hide'); $('uploadCard').classList.remove('hide');
+    $('err').textContent = e.message || String(e);
+  }
+}
+
+// ---- Recent files
+async function loadList() {
+  try {
+    const files = await run('listFiles');
+    $('list').innerHTML = files.length ? '' : '<div class="meta">No files yet.</div>';
+    files.forEach((f, i) => {
+      const d = document.createElement('div'); d.className = 'item'; d.style.animationDelay = i * 60 + 'ms';
+      d.innerHTML = `<div><div class="name"></div><div class="meta">${fmt(f.size)}${f.expires ? ' • expires ' + new Date(f.expires).toLocaleDateString() : ''}</div></div>
+        <div class="acts"><button class="ghost">Copy</button><button class="ghost">Delete</button></div>`;
+      d.querySelector('.name').textContent = f.name;
+      const [c, x] = d.querySelectorAll('button');
+      c.onclick = async () => { try { await navigator.clipboard.writeText(f.url); c.textContent = '✓'; } catch(e){} setTimeout(()=>c.textContent='Copy',1500); };
+      x.onclick = async () => { if (confirm('Delete ' + f.name + '?')) { await run('deleteFile', f.id); loadList(); } };
+      $('list').appendChild(d);
+    });
+  } catch (e) { $('list').innerHTML = '<div class="meta">Could not load files.</div>'; }
+}
+
+// ---- Confetti
+function confetti() {
+  const cv = $('fx'), c = cv.getContext('2d'); cv.width = innerWidth; cv.height = innerHeight;
+  const cols = ['#7c5cff','#00d4ff','#ff6bd6','#ffd166','#6bff95'];
+  const ps = Array.from({length: 140}, () => ({ x: innerWidth/2, y: innerHeight/3, vx: (Math.random()-.5)*14, vy: -Math.random()*14-4, s: Math.random()*7+3, c: cols[Math.random()*5|0], r: Math.random()*6 }));
+  let f = 0;
+  (function tick() {
+    c.clearRect(0, 0, cv.width, cv.height);
+    ps.forEach(p => { p.vy += .35; p.x += p.vx; p.y += p.vy; p.r += .2; c.save(); c.translate(p.x, p.y); c.rotate(p.r); c.fillStyle = p.c; c.fillRect(-p.s/2, -p.s/2, p.s, p.s*.6); c.restore(); });
+    if (++f < 150) requestAnimationFrame(tick); else c.clearRect(0, 0, cv.width, cv.height);
+  })();
+}
+
+loadList();
+</script>
+</body>
+</html>
