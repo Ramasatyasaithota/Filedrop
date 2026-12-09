@@ -1,4 +1,5 @@
 import { hashPassword, verifyPassword, signJWT, verifyJWT, randomToken } from './crypto.js';
+import { storage } from './storage.js';
 
 const PART_SIZE = 8 * 1024 * 1024; // 8 MB parts (R2 allows up to 10,000 parts => ~80 GB per file)
 const DEFAULT_QUOTA = 5 * 1024 ** 3; // 5 GB free
@@ -29,6 +30,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    // Clear messages for the most common setup mistakes (instead of a generic "Server error").
+    if (!env.JWT_SECRET) return err('Setup incomplete: the JWT_SECRET secret is missing on this Worker', 500);
+    if (!env.DB) return err('Setup incomplete: the database binding DB is missing', 500);
     try {
       for (const r of routes) {
         if (r.method !== request.method) continue;
@@ -44,6 +48,9 @@ export default {
       return err('Not found', 404);
     } catch (e) {
       console.error(e);
+      const m = String(e && e.message);
+      // Show setup/storage problems; add a DEBUG secret (any value) to see every error while testing.
+      if (env.DEBUG || /^(Storage|Missing|Could not)/.test(m)) return err(`Server error: ${m}`, 500);
       return err('Server error', 500);
     }
   },
@@ -63,11 +70,9 @@ export default {
 // ---------- helpers ----------
 async function removeFile(env, f) {
   try {
-    if (f.status === 'uploading' && f.upload_id) {
-      await env.BUCKET.resumeMultipartUpload(f.r2_key, f.upload_id).abort();
-    } else {
-      await env.BUCKET.delete(f.r2_key);
-    }
+    const st = storage(env);
+    if (f.status === 'uploading' && f.upload_id) await st.abort(f.r2_key, f.upload_id);
+    else await st.remove(f.r2_key);
   } catch (e) {
     console.error('r2 delete failed', e);
   }
@@ -126,8 +131,8 @@ async function serveFile(request, env, file) {
       status = 206;
     }
   }
-  const obj = await env.BUCKET.get(file.r2_key, status === 206 ? { range: { offset: start, length: end - start + 1 } } : undefined);
-  if (!obj) return err('File missing', 404);
+  const body = await storage(env).get(file.r2_key, status === 206 ? { offset: start, length: end - start + 1 } : null);
+  if (!body) return err('File missing', 404);
   const safeName = encodeURIComponent(file.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   const h = new Headers({
     'content-type': file.type || 'application/octet-stream',
@@ -138,7 +143,7 @@ async function serveFile(request, env, file) {
     'x-content-type-options': 'nosniff',
   });
   if (status === 206) h.set('content-range', `bytes ${start}-${end}/${size}`);
-  return new Response(obj.body, { status, headers: h });
+  return new Response(body, { status, headers: h });
 }
 
 // ---------- auth ----------
@@ -175,12 +180,13 @@ add('POST', '/api/files/init', async ({ request, env, user }) => {
   if (Math.ceil(size / PART_SIZE) > 10000) return err('File too large (max ~80 GB)');
   const id = crypto.randomUUID();
   const key = `${user.id}/${id}`;
-  const mp = await env.BUCKET.createMultipartUpload(key, { httpMetadata: { contentType: type || 'application/octet-stream' } });
+  const st = storage(env);
+  const uploadId = await st.create(key, type || 'application/octet-stream');
   const expires = expiresDays > 0 ? Date.now() + expiresDays * DAY : null;
   await env.DB.prepare(
     `INSERT INTO files (id,owner_id,name,size,type,r2_key,upload_id,status,created_at,expires_at) VALUES (?,?,?,?,?,?,?,'uploading',?,?)`
-  ).bind(id, user.id, String(name).slice(0, 255), size, type || null, key, mp.uploadId, Date.now(), expires).run();
-  return json({ fileId: id, partSize: PART_SIZE });
+  ).bind(id, user.id, String(name).slice(0, 255), size, type || null, key, uploadId, Date.now(), expires).run();
+  return json({ fileId: id, partSize: PART_SIZE, hashParts: st.hashParts });
 });
 
 add('PUT', '/api/files/:id/part/:n', async ({ request, env, user, params }) => {
@@ -188,9 +194,8 @@ add('PUT', '/api/files/:id/part/:n', async ({ request, env, user, params }) => {
   if (!f || f.status !== 'uploading') return err('Not found', 404);
   const n = parseInt(params.n, 10);
   if (!(n >= 1 && n <= 10000)) return err('Bad part number');
-  const mp = env.BUCKET.resumeMultipartUpload(f.r2_key, f.upload_id);
-  const part = await mp.uploadPart(n, await request.arrayBuffer());
-  return json({ partNumber: part.partNumber, etag: part.etag });
+  const etag = await storage(env).part(f.r2_key, f.upload_id, n, await request.arrayBuffer(), request.headers.get('x-part-sha256'));
+  return json({ partNumber: n, etag });
 });
 
 add('POST', '/api/files/:id/complete', async ({ request, env, user, params }) => {
@@ -198,19 +203,19 @@ add('POST', '/api/files/:id/complete', async ({ request, env, user, params }) =>
   if (!f || f.status !== 'uploading') return err('Not found', 404);
   const { parts } = await readBody(request);
   if (!Array.isArray(parts) || !parts.length) return err('No parts');
-  const mp = env.BUCKET.resumeMultipartUpload(f.r2_key, f.upload_id);
-  const obj = await mp.complete(parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })));
-  if (user.used + obj.size > user.quota) {
-    await env.BUCKET.delete(f.r2_key);
+  const st = storage(env);
+  const size = await st.complete(f.r2_key, f.upload_id, parts.map((p) => ({ partNumber: p.partNumber, etag: p.etag })));
+  if (user.used + size > user.quota) {
+    await st.remove(f.r2_key);
     await env.DB.prepare('DELETE FROM files WHERE id=?').bind(f.id).run();
     return err('Not enough storage left', 413);
   }
   await env.DB.batch([
-    env.DB.prepare(`UPDATE files SET status='ready', size=?, upload_id=NULL WHERE id=?`).bind(obj.size, f.id),
-    env.DB.prepare('UPDATE users SET used = used + ? WHERE id=?').bind(obj.size, user.id),
+    env.DB.prepare(`UPDATE files SET status='ready', size=?, upload_id=NULL WHERE id=?`).bind(size, f.id),
+    env.DB.prepare('UPDATE users SET used = used + ? WHERE id=?').bind(size, user.id),
   ]);
   await logActivity(env, f.id, user.id, 'upload');
-  return json({ id: f.id, name: f.name, size: obj.size });
+  return json({ id: f.id, name: f.name, size: size });
 });
 
 // ---------- files: list / delete / download ----------
