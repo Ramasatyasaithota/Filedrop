@@ -2,6 +2,8 @@ const KEY = 'fd_token';
 export const getToken = () => localStorage.getItem(KEY);
 export const setToken = (t) => (t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha256hex = async (blob) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export async function api(path, { method = 'GET', body } = {}) {
   const token = getToken();
@@ -50,11 +52,12 @@ export async function downloadFile(id) {
   startDownload(url);
 }
 
-function putPart(fileId, n, blob, onBytes) {
+function putPart(fileId, n, blob, onBytes, sha) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('PUT', `/api/files/${fileId}/part/${n}`);
     x.setRequestHeader('Authorization', `Bearer ${getToken()}`);
+    if (sha) x.setRequestHeader('x-part-sha256', sha);
     x.upload.onprogress = (e) => onBytes(e.loaded);
     x.onload = () => {
       if (x.status === 200) resolve(JSON.parse(x.responseText));
@@ -82,6 +85,7 @@ export async function uploadRecord(rec, persist, onProgress) {
     });
     rec.fileId = init.fileId;
     rec.partSize = init.partSize;
+    rec.hashParts = !!init.hashParts;
     rec.parts = [];
     await persist(rec);
   }
@@ -105,9 +109,11 @@ export async function uploadRecord(rec, persist, onProgress) {
     while (todo.length && !failure && !rec.cancelled) {
       const n = todo.shift();
       const blob = file.slice((n - 1) * rec.partSize, Math.min(file.size, n * rec.partSize));
+      // Some storage backends need a checksum per part; computing it here keeps the server fast.
+      const sha = rec.hashParts ? await sha256hex(blob) : null;
       for (let tries = 0; ; tries++) {
         try {
-          const part = await putPart(rec.fileId, n, blob, (l) => { inflight[n] = l; report(); });
+          const part = await putPart(rec.fileId, n, blob, (l) => { inflight[n] = l; report(); }, sha);
           delete inflight[n];
           completed += blob.size;
           rec.parts.push({ partNumber: part.partNumber, etag: part.etag, size: blob.size });
