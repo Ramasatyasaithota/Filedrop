@@ -1,0 +1,16 @@
+{
+  "name": "filedrop",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev:api": "wrangler dev",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix web install && npm --prefix web run build",
+    "deploy": "npm run build && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply filedrop-db --local",
+    "db:remote": "wrangler d1 migrations apply filedrop-db --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
