@@ -16,7 +16,7 @@ bucket_name = "filedrop-files"
 [[d1_databases]]
 binding = "DB"
 database_name = "filedrop-db"
-database_id = "REPLACE_WITH_YOUR_D1_ID"
+database_id = "cc4ed0b4-fa6b-4ab9-b1da-143148360774"
 
 # Daily cleanup of expired files (03:00 UTC)
 [triggers]
