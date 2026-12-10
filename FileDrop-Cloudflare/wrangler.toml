@@ -1,6 +1,7 @@
 name = "filedrop"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
+keep_vars = true
 
 # One Worker serves both the API (/api/*) and the React app (web/dist).
 [assets]
